@@ -19,6 +19,33 @@ import {
   isBoardFull as isBoardFullTTT,
   getBotMove as getBotMoveTTT,
 } from "@/lib/tictactoe";
+import { CheckersBoard } from "@/components/checkers/Board";
+import {
+  createEmptyBoard as createEmptyCheckersBoard,
+  getPieceMoves as getCheckersPieceMoves,
+  findMove as findCheckersMove,
+  applyMove as applyCheckersMove,
+  checkWinner as checkWinnerCheckers,
+  getBotMove as getBotMoveCheckers,
+  type Board as CheckersBoardType,
+} from "@/lib/checkers";
+import { BattleshipBoard } from "@/components/battleship/Board";
+import {
+  placeShipsRandom,
+  createEmptyShotGrid,
+  fireAt,
+  isFleetDestroyed,
+  getBotShot,
+} from "@/lib/battleship";
+import { DominoBoard } from "@/components/domino/Board";
+import {
+  createInitialState as createInitialDominoState,
+  playTile as playDominoTile,
+  resolveAfterPlay as resolveDominoAfterPlay,
+  getBotMove as getBotMoveDomino,
+  type DominoState,
+  type Tile as DominoTileType,
+} from "@/lib/domino";
 import { useLang } from "@/lib/i18n";
 import {
   playClick,
@@ -63,7 +90,7 @@ export const Route = createFileRoute("/play")({
   head: () => ({
     meta: [
       { title: "Play Demo — PvP Pro" },
-      { name: "description", content: "Free open demo — feel what a PvP Pro duel is like before launch. Simulated match, real gameplay: Connect 4 and Tic-Tac-Toe against a bot opponent." },
+      { name: "description", content: "Free open demo — feel what a PvP Pro duel is like before launch. Simulated match, real gameplay: Connect 4, Tic-Tac-Toe, Checkers, Battleship and Dominoes against a bot opponent." },
       { property: "og:url", content: "/play" },
     ],
     links: [{ rel: "canonical", href: "/play" }],
@@ -125,22 +152,23 @@ const OPPONENTS = [
 ];
 const CONFETTI_COLORS = ["#8A2EFF", "#00B2FF", "#facc15", "#34d399", "#f472b6"];
 
-/** 01/10/2026: antes só existia "connect4" — agora que o Jogo da Velha também é
- *  jogável, os dois ids válidos de `?start=` viram um tipo próprio (`PlayableGameId`),
- *  reaproveitado também pelo estado `selectedGame` mais abaixo. */
-type PlayableGameId = "connect4" | "tictactoe";
+/** 22/12/2026: 3 jogos novos liberados (Damas, Batalha Naval, Dominó), junto com o
+ *  Lig-4 e o Jogo da Velha já existentes — todos os ids válidos de `?start=` e do
+ *  estado `selectedGame` moram aqui. */
+type PlayableGameId = "connect4" | "tictactoe" | "checkers" | "battleship" | "domino";
+const PLAYABLE_GAME_IDS: PlayableGameId[] = ["connect4", "tictactoe", "checkers", "battleship", "domino"];
 
 // 01/10/2026: jogos "Disponível agora" (available: true) sempre na frente da lista,
 // a pedido do usuário — o resto ("Em breve") vem depois, em qualquer ordem.
 const GAMES = [
   { id: "connect4" as const, Thumb: Connect4Thumb, titleKey: "play.games.connect4" as const, available: true },
   { id: "tictactoe" as const, Thumb: TicTacToeThumb, titleKey: "play.games.tictactoe" as const, available: true },
-  { id: "checkers" as const, Thumb: CheckersThumb, titleKey: "play.games.checkers" as const, available: false },
-  { id: "domino" as const, Thumb: DominoThumb, titleKey: "play.games.domino" as const, available: false },
+  { id: "checkers" as const, Thumb: CheckersThumb, titleKey: "play.games.checkers" as const, available: true },
+  { id: "battleship" as const, Thumb: BattleshipThumb, titleKey: "play.games.battleship" as const, available: true },
+  { id: "domino" as const, Thumb: DominoThumb, titleKey: "play.games.domino" as const, available: true },
   { id: "pool" as const, Thumb: PoolThumb, titleKey: "play.games.pool" as const, available: false },
   { id: "chess" as const, Thumb: ChessThumb, titleKey: "play.games.chess" as const, available: false },
   { id: "truco" as const, Thumb: CardsThumb, titleKey: "play.games.truco" as const, available: false },
-  { id: "battleship" as const, Thumb: BattleshipThumb, titleKey: "play.games.battleship" as const, available: false },
   { id: "racing" as const, Thumb: RacingThumb, titleKey: "play.games.racing" as const, available: false },
   { id: "quiz" as const, Thumb: QuizThumb, titleKey: "play.games.quiz" as const, available: false },
   { id: "maze" as const, Thumb: MazeThumb, titleKey: "play.games.maze" as const, available: false },
@@ -153,6 +181,19 @@ const GAMES = [
 type Stage = "select" | "intro" | "searching" | "found" | "playing" | "result";
 type ResultType = "win" | "lose" | "draw" | null;
 
+/** 22/12/2026: estado inicial da Batalha Naval — navios de VOCÊ e do bot colocados
+ *  aleatoriamente (ver lib/battleship.ts), duas grades de tiro vazias. Fica aqui (não
+ *  dentro de battleship.ts) porque é só o "pacote" de estado que esta tela usa, não
+ *  lógica do jogo em si. */
+function createInitialBattleshipState() {
+  return {
+    humanShips: placeShipsRandom(),
+    botShips: placeShipsRandom(),
+    shotsOnHuman: createEmptyShotGrid(),
+    shotsOnBot: createEmptyShotGrid(),
+  };
+}
+
 function PlayPage() {
   const { t } = useLang();
   const searchParams = Route.useSearch();
@@ -163,6 +204,13 @@ function PlayPage() {
   // tictactoe.ts usam exatamente o mesmo "formato" de dados (matriz de 0/1/2), só o
   // TAMANHO do tabuleiro e como uma jogada é feita mudam entre os dois jogos.
   const [board, setBoard] = useState<(0 | 1 | 2)[][]>(() => createEmptyBoard());
+  // 22/12/2026: Damas, Batalha Naval e Dominó têm um "formato" de dado bem diferente
+  // do board genérico acima (dama precisa de dono+dama por célula, batalha naval são
+  // duas grades por lado, dominó nem é uma grade) — em vez de forçar tudo no mesmo
+  // tipo, cada um ganha seu próprio slot de estado.
+  const [checkersBoard, setCheckersBoard] = useState<CheckersBoardType>(() => createEmptyCheckersBoard());
+  const [shipsState, setShipsState] = useState(() => createInitialBattleshipState());
+  const [dominoState, setDominoState] = useState<DominoState>(() => createInitialDominoState());
   const [turn, setTurn] = useState<1 | 2>(1);
   const [winLine, setWinLine] = useState<[number, number][] | null>(null);
   const [resultType, setResultType] = useState<ResultType>(null);
@@ -178,12 +226,12 @@ function PlayPage() {
   // Home) — pula direto pra tela de escolher a aposta, sem passar pela grade de
   // seleção de jogo de novo. Só dispara a partir de "select" (não interfere se a
   // pessoa já estiver no meio de uma partida e o parâmetro continuar na URL).
-  // 01/10/2026: estendido pro Jogo da Velha (`?start=tictactoe`) — qualquer id válido
-  // em `PlayableGameId` também seleciona o jogo certo, não só pula a etapa.
+  // 22/12/2026: estendido pros 3 jogos novos — qualquer id em `PLAYABLE_GAME_IDS`
+  // seleciona o jogo certo, não só connect4/tictactoe.
   useEffect(() => {
     if (stage !== "select") return;
-    if (searchParams.start === "connect4" || searchParams.start === "tictactoe") {
-      setSelectedGame(searchParams.start);
+    if (searchParams.start && (PLAYABLE_GAME_IDS as string[]).includes(searchParams.start)) {
+      setSelectedGame(searchParams.start as PlayableGameId);
       setStage("intro");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -196,16 +244,20 @@ function PlayPage() {
     if (next) playClick();
   }
 
-  // 01/10/2026: tabuleiro vazio certo pro jogo selecionado — antes só existia o do
-  // Lig-4 (`createEmptyBoard()` direto); agora depende de `selectedGame`.
-  function emptyBoardFor(game: PlayableGameId): (0 | 1 | 2)[][] {
-    return game === "connect4" ? createEmptyBoard() : createEmptyTTTBoard();
+  // 22/12/2026: reinicia TODOS os slots de estado de jogo de uma vez (mesmo os dos
+  // jogos que não foram selecionados agora) — mais simples e seguro do que tentar
+  // resetar só o jogo certo e arriscar esquecer algum, já que é uma operação barata.
+  function resetBoardsFor(game: PlayableGameId) {
+    setBoard(game === "connect4" ? createEmptyBoard() : createEmptyTTTBoard());
+    setCheckersBoard(createEmptyCheckersBoard());
+    setShipsState(createInitialBattleshipState());
+    setDominoState(createInitialDominoState());
   }
 
   function beginSearch() {
     playClick();
     setOpponent(OPPONENTS[Math.floor(Math.random() * OPPONENTS.length)]);
-    setBoard(emptyBoardFor(selectedGame));
+    resetBoardsFor(selectedGame);
     setWinLine(null);
     setResultType(null);
     setTurn(1);
@@ -223,7 +275,7 @@ function PlayPage() {
 
   function startMatch() {
     playClick();
-    setBoard(emptyBoardFor(selectedGame));
+    resetBoardsFor(selectedGame);
     setWinLine(null);
     setResultType(null);
     setTurn(1);
@@ -275,6 +327,59 @@ function PlayPage() {
     setTurn(2);
   }
 
+  // 22/12/2026: handler novo pra Damas — recebe origem+destino direto do componente
+  // (que já sabe quais destinos são válidos pra peça selecionada), só confirma o
+  // lance exato aqui e aplica.
+  function handleCheckersMove(fromR: number, fromC: number, toR: number, toC: number) {
+    if (stage !== "playing" || turn !== 1 || selectedGame !== "checkers") return;
+    const pieceMoves = getCheckersPieceMoves(checkersBoard, fromR, fromC);
+    const move = findCheckersMove(pieceMoves, toR, toC);
+    if (!move) return;
+    playClick();
+    const next = applyCheckersMove(checkersBoard, move);
+    setCheckersBoard(next);
+    const win = checkWinnerCheckers(next, 2);
+    if (win) {
+      setResultType(win.winner === 1 ? "win" : "lose");
+      setStage("result");
+      return;
+    }
+    setTurn(2);
+  }
+
+  // 22/12/2026: handler novo pra Batalha Naval — atira numa célula das "águas
+  // inimigas" (grade do bot).
+  function handleBattleshipFire(r: number, c: number) {
+    if (stage !== "playing" || turn !== 1 || selectedGame !== "battleship") return;
+    const fired = fireAt(shipsState.shotsOnBot, shipsState.botShips, r, c);
+    if (!fired) return;
+    playClick();
+    setShipsState({ ...shipsState, shotsOnBot: fired.shotGrid });
+    if (isFleetDestroyed(shipsState.botShips, fired.shotGrid)) {
+      setResultType("win");
+      setStage("result");
+      return;
+    }
+    setTurn(2);
+  }
+
+  // 22/12/2026: handler novo pro Dominó — joga uma peça da sua mão; `resolveAfterPlay`
+  // já cuida de compra automática do monte e de pular a vez de quem fica travado.
+  function handleDominoPlay(tile: DominoTileType) {
+    if (stage !== "playing" || turn !== 1 || selectedGame !== "domino") return;
+    const played = playDominoTile(dominoState, "human", tile);
+    if (!played) return;
+    playClick();
+    const resolved = resolveDominoAfterPlay(played, 1);
+    setDominoState(resolved.state);
+    if (resolved.result) {
+      setResultType(resolved.result.winner === 1 ? "win" : resolved.result.winner === 2 ? "lose" : "draw");
+      setStage("result");
+      return;
+    }
+    setTurn(resolved.turn);
+  }
+
   useEffect(() => {
     if (stage !== "playing" || turn !== 2) return;
     const id = setTimeout(() => {
@@ -298,7 +403,7 @@ function PlayPage() {
           return;
         }
         setTurn(1);
-      } else {
+      } else if (selectedGame === "tictactoe") {
         const move = getBotMoveTTT(board, 2, 1);
         if (!move) return;
         const placed = placeMark(board, move[0], move[1], 2);
@@ -318,10 +423,49 @@ function PlayPage() {
           return;
         }
         setTurn(1);
+      } else if (selectedGame === "checkers") {
+        const move = getBotMoveCheckers(checkersBoard, 2, 1);
+        if (!move) return;
+        playClick();
+        const next = applyCheckersMove(checkersBoard, move);
+        setCheckersBoard(next);
+        const win = checkWinnerCheckers(next, 1);
+        if (win) {
+          setResultType(win.winner === 1 ? "win" : "lose");
+          setStage("result");
+          return;
+        }
+        setTurn(1);
+      } else if (selectedGame === "battleship") {
+        const [r, c] = getBotShot(shipsState.shotsOnHuman, shipsState.humanShips);
+        const fired = fireAt(shipsState.shotsOnHuman, shipsState.humanShips, r, c);
+        if (!fired) return;
+        playClick();
+        setShipsState({ ...shipsState, shotsOnHuman: fired.shotGrid });
+        if (isFleetDestroyed(shipsState.humanShips, fired.shotGrid)) {
+          setResultType("lose");
+          setStage("result");
+          return;
+        }
+        setTurn(1);
+      } else if (selectedGame === "domino") {
+        const tile = getBotMoveDomino(dominoState);
+        if (!tile) return;
+        const played = playDominoTile(dominoState, "bot", tile);
+        if (!played) return;
+        playClick();
+        const resolved = resolveDominoAfterPlay(played, 2);
+        setDominoState(resolved.state);
+        if (resolved.result) {
+          setResultType(resolved.result.winner === 1 ? "win" : resolved.result.winner === 2 ? "lose" : "draw");
+          setStage("result");
+          return;
+        }
+        setTurn(resolved.turn);
       }
     }, 750);
     return () => clearTimeout(id);
-  }, [stage, turn, board, selectedGame]);
+  }, [stage, turn, board, checkersBoard, shipsState, dominoState, selectedGame]);
 
   useEffect(() => {
     if (stage !== "result") return;
@@ -604,13 +748,42 @@ function PlayPage() {
                           winningLine={winLine}
                           activePlayer={turn}
                         />
-                      ) : (
+                      ) : selectedGame === "tictactoe" ? (
                         <TicTacToeBoard
                           board={board}
                           onPlay={handleCellClick}
                           disabled={stage !== "playing"}
                           winningLine={winLine}
                           activePlayer={turn}
+                        />
+                      ) : selectedGame === "checkers" ? (
+                        <CheckersBoard
+                          board={checkersBoard}
+                          onMove={handleCheckersMove}
+                          disabled={stage !== "playing"}
+                          activePlayer={turn}
+                        />
+                      ) : selectedGame === "battleship" ? (
+                        <BattleshipBoard
+                          humanShips={shipsState.humanShips}
+                          botShips={shipsState.botShips}
+                          shotsOnHuman={shipsState.shotsOnHuman}
+                          shotsOnBot={shipsState.shotsOnBot}
+                          onFire={handleBattleshipFire}
+                          disabled={stage !== "playing"}
+                          activePlayer={turn}
+                          enemyLabel={t("play.games.battleship.enemy")}
+                          fleetLabel={t("play.games.battleship.fleet")}
+                        />
+                      ) : (
+                        <DominoBoard
+                          state={dominoState}
+                          onPlay={handleDominoPlay}
+                          disabled={stage !== "playing"}
+                          activePlayer={turn}
+                          botHandLabel={t("play.games.domino.bothand")}
+                          boneyardLabel={t("play.games.domino.boneyard")}
+                          chainEmptyHint={t("play.games.domino.empty")}
                         />
                       )}
                     </motion.div>

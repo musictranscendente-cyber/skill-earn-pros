@@ -99,6 +99,15 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: "stylesheet",
         href: appCss,
       },
+      {
+        // 01/10/2026: faltava um favicon.ico na raiz do site — a barra de favoritos/
+        // atalhos do navegador não lê o ícone PNG lá debaixo (`rel: "icon" .png`), ela
+        // pede direto "/favicon.ico" e, sem esse arquivo, mostra o ícone genérico de
+        // página em vez da logo. O ícone da aba do navegador continua vindo do PNG.
+        rel: "icon",
+        type: "image/x-icon",
+        href: "/favicon.ico",
+      },
       { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon.png" },
       { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
       { rel: "manifest", href: "/site.webmanifest" },
