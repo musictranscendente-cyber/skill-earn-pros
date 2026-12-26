@@ -802,7 +802,7 @@ export const GENESIS = {
   // contrato. De propósito NÃO inclui nenhum incremento automático por tempo —
   // um "Arrecadado" que sobe sozinho sem venda nenhuma acontecendo seria enganoso
   // pra quem visita a página.
-  raised: 3_247_850.0,
+  raised: 4_247_850.0,
   // Genesis Founder positions are capped and sold on a first-come basis — shared here
   // so the home hero and the Genesis page always show the same live count. The contract
   // itself doesn't track a buyer count, only USD raised, so this stays a manual figure.
